@@ -1,0 +1,15 @@
+services:
+  gateway:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./prompt_config.json:/app/prompt_config.json
+      - ./cookies_config.json:/app/cookies_config.json
+      - ./llm_config.json:/app/llm_config.json
+      - ./task_results:/app/task_results
+      - ./history.json:/app/history.json
+      - ./uploads:/app/uploads

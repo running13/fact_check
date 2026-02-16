@@ -1,0 +1,11 @@
+[project]
+name = "fact-check-whisper"
+version = "0.1.0"
+description = "Whisper transcription service for Fact Check (Apple Silicon GPU)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.129.0",
+    "uvicorn[standard]>=0.40.0",
+    "mlx-whisper>=0.4.0",
+    "python-multipart>=0.0.20",
+]

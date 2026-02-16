@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Task results (pipeline output)
+task_results/
+
+# Cookies
+cookies.txt
+cookies_config.json
+
+# LLM config (contains API key)
+llm_config.json
+
+# History data
+history.json
+
+# Uploaded images
+uploads/
+
+.claude
+
+.env
+
+
+.pytest_cache/

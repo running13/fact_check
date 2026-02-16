@@ -1,0 +1,10 @@
+import enum
+
+
+class TaskStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    DOWNLOADING = "DOWNLOADING"
+    TRANSCRIBING = "TRANSCRIBING"
+    FACT_CHECKING = "FACT_CHECKING"
+    SUCCESS = "SUCCESS"
+    FAILED = "FAILED"

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.fact-check.whisper</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/dyx/projects/fact_check/whisper_service/.venv/bin/uvicorn</string>
+        <string>whisper_service.main:app</string>
+        <string>--host</string>
+        <string>0.0.0.0</string>
+        <string>--port</string>
+        <string>8001</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/dyx/projects/fact_check</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>WHISPER_MODEL</key>
+        <string>mlx-community/whisper-large-v3-turbo</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/fact-check-whisper.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/fact-check-whisper.err</string>
+</dict>
+</plist>
