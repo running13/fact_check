@@ -13,6 +13,8 @@ router = APIRouter()
 class PipelineRequest(BaseModel):
     video_url: str
     platform: str | None = None
+    enable_summary: bool = True
+    enable_fact_check: bool = True
 
 
 @router.post("/pipeline")
@@ -21,7 +23,11 @@ async def create_pipeline(req: PipelineRequest, background_tasks: BackgroundTask
     task_id = str(uuid.uuid4())
     platform = req.platform or detect_platform(req.video_url)
     service = PipelineService()
-    background_tasks.add_task(service.run, task_id, req.video_url, platform)
+    background_tasks.add_task(
+        service.run, task_id, req.video_url, platform,
+        enable_summary=req.enable_summary,
+        enable_fact_check=req.enable_fact_check,
+    )
     return {"task_id": task_id, "status": TaskStatus.PENDING}
 
 

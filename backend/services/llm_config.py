@@ -18,9 +18,11 @@ class LLMConfigManager:
         # Fallback to env vars
         settings = get_settings()
         return {
+            "provider": "gemini",
             "api_key": settings.GOOGLE_API_KEY,
             "model_name": settings.MODEL_NAME,
             "base_url": settings.BASE_URL or "",
+            "fallback_model_name": "",
         }
 
     def get_masked(self) -> dict:
@@ -32,19 +34,24 @@ class LLMConfigManager:
         else:
             masked = ""
         return {
+            "provider": cfg.get("provider", "gemini"),
             "api_key_masked": masked,
             "has_api_key": bool(api_key and api_key != "your_google_api_key_here"),
             "model_name": cfg.get("model_name", ""),
             "base_url": cfg.get("base_url", ""),
+            "fallback_model_name": cfg.get("fallback_model_name", ""),
         }
 
-    def save(self, api_key: str | None, model_name: str, base_url: str):
+    def save(self, api_key: str | None, model_name: str, base_url: str,
+             fallback_model_name: str = "", provider: str = "gemini"):
         """Save config. If api_key is None, keep the existing one."""
         current = self.get()
         data = {
+            "provider": provider,
             "api_key": api_key if api_key is not None else current.get("api_key", ""),
             "model_name": model_name,
             "base_url": base_url,
+            "fallback_model_name": fallback_model_name,
         }
         with open(self.config_file, "w") as f:
             json.dump(data, f, indent=2)

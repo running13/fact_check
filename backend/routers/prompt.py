@@ -7,7 +7,8 @@ router = APIRouter()
 
 
 class PromptUpdate(BaseModel):
-    template: str
+    template: str | None = None
+    summary_template: str | None = None
 
 
 def get_prompt_manager() -> PromptManager:
@@ -18,11 +19,21 @@ def get_prompt_manager() -> PromptManager:
 @router.get("/prompt")
 async def get_prompt():
     pm = get_prompt_manager()
-    return {"template": pm.get_prompt()}
+    return {
+        "template": pm.get_prompt(),
+        "summary_template": pm.get_summary_prompt(),
+    }
 
 
 @router.post("/prompt")
 async def update_prompt(update: PromptUpdate):
     pm = get_prompt_manager()
-    pm.save_prompt(update.template)
-    return {"message": "Prompt updated successfully", "template": update.template}
+    if update.template is not None:
+        pm.save_prompt(update.template)
+    if update.summary_template is not None:
+        pm.save_summary_prompt(update.summary_template)
+    return {
+        "message": "Prompt updated successfully",
+        "template": pm.get_prompt(),
+        "summary_template": pm.get_summary_prompt(),
+    }

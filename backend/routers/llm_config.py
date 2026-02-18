@@ -12,6 +12,8 @@ class LLMConfigUpdate(BaseModel):
     api_key: str | None = None  # None means keep existing
     model_name: str = ""
     base_url: str = ""
+    fallback_model_name: str = ""
+    provider: str = "gemini"
 
 
 @router.get("/llm-config")
@@ -23,7 +25,10 @@ async def get_llm_config():
 async def save_llm_config(update: LLMConfigUpdate):
     # If api_key is empty string, treat as "keep existing"
     api_key = update.api_key if update.api_key else None
-    config_manager.save(api_key, update.model_name, update.base_url)
+    config_manager.save(
+        api_key, update.model_name, update.base_url,
+        update.fallback_model_name, update.provider,
+    )
 
     # Reinitialize global LLM service
     from backend.main import reinit_llm

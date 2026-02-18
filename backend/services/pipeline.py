@@ -25,7 +25,14 @@ class PipelineService:
         self.prompt_mgr = PromptManager()
         self._on_status_change = on_status_change
 
-    async def run(self, task_id: str, video_url: str, platform: str):
+    async def run(
+        self,
+        task_id: str,
+        video_url: str,
+        platform: str,
+        enable_summary: bool = True,
+        enable_fact_check: bool = True,
+    ):
         task_dir = os.path.join(self.output_dir, task_id)
         os.makedirs(task_dir, exist_ok=True)
 
@@ -41,19 +48,32 @@ class PipelineService:
             self._update_status(task_id, TaskStatus.TRANSCRIBING)
             transcript = await self._get_transcript(downloader, video_url, task_dir, audio)
 
-            # 3. 事实核查
-            self._update_status(task_id, TaskStatus.FACT_CHECKING)
             from backend.main import llm_service
             if not llm_service:
                 raise RuntimeError("LLM Service not initialized. Please configure it in Settings.")
-            prompt = self._build_fact_check_prompt(transcript, audio)
-            fact_check_result = await llm_service.get_response(prompt)
 
-            # 4. 保存结果
-            self._save_result(task_id, audio, transcript, fact_check_result)
+            summary_result = ""
+            fact_check_result = ""
+
+            # 3. 观点总结（可选）
+            if enable_summary:
+                self._update_status(task_id, TaskStatus.SUMMARIZING)
+                summary_prompt = self._build_summary_prompt(transcript, audio)
+                summary_result = await llm_service.get_response(summary_prompt)
+
+            # 4. 事实核查（可选）
+            if enable_fact_check:
+                if enable_summary:
+                    await asyncio.sleep(3)
+                self._update_status(task_id, TaskStatus.FACT_CHECKING)
+                prompt = self._build_fact_check_prompt(transcript, audio)
+                fact_check_result = await llm_service.get_response(prompt)
+
+            # 5. 保存结果
+            self._save_result(task_id, audio, transcript, fact_check_result, summary_result)
             self._update_status(task_id, TaskStatus.SUCCESS)
 
-            # 5. 保存历史记录
+            # 6. 保存历史记录
             try:
                 from backend.routers.history import history_manager
                 history_manager.add({
@@ -69,6 +89,7 @@ class PipelineService:
                     "description": audio.description,
                     "transcript_language": transcript.language,
                     "transcript": transcript.full_text,
+                    "summary": summary_result,
                     "fact_check": fact_check_result,
                 })
             except Exception:
@@ -108,11 +129,19 @@ class PipelineService:
         context = (
             f"视频标题: {audio.title}\n"
             f"视频平台: {audio.platform}\n\n"
-            f"转写文本:\n{transcript.full_text}"
+            f"转写文本:\n{transcript.timestamped_text}"
         )
         if "{query}" in template:
             return template.format(query=context)
         return f"{template}\n\n{context}"
+
+    def _build_summary_prompt(self, transcript: TranscriptResult, audio: AudioDownloadResult) -> str:
+        context = (
+            f"视频标题: {audio.title}\n"
+            f"视频平台: {audio.platform}\n\n"
+            f"转写文本:\n{transcript.timestamped_text}"
+        )
+        return self.prompt_mgr.format_summary_prompt(context)
 
     def _update_status(self, task_id: str, status: TaskStatus, message: str = ""):
         status_file = os.path.join(self.output_dir, task_id, "status.json")
@@ -143,6 +172,7 @@ class PipelineService:
         audio: AudioDownloadResult,
         transcript: TranscriptResult,
         fact_check: str,
+        summary: str = "",
     ):
         status_file = os.path.join(self.output_dir, task_id, "status.json")
         data = {
@@ -157,6 +187,7 @@ class PipelineService:
                 "description": audio.description,
                 "transcript_language": transcript.language,
                 "transcript": transcript.full_text,
+                "summary": summary,
                 "fact_check": fact_check,
             },
         }

@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from backend.models.task import TaskStatus
 from backend.services.feishu_card import (
     build_continuation_cards,
+    build_help_card,
     build_processing_card,
     build_progress_card,
     build_text_continuation_cards,
@@ -19,7 +20,6 @@ from backend.services.feishu_card import (
 from backend.services.feishu_client import FeishuClient
 from backend.services.pipeline import PipelineService
 from backend.services.prompt_manager import PromptManager
-from backend.services.llm import build_multimodal_contents
 from backend.utils.url_parser import detect_platform
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,12 @@ _VIDEO_DOMAINS = {
 }
 
 _MAX_DEDUP = 1024
+
+_COMMAND_MAP = {
+    "/帮助": "help", "/help": "help",
+    "/总结": "summary", "/summary": "summary",
+    "/核查": "check", "/check": "check",
+}
 
 
 class FeishuMessageHandler:
@@ -65,11 +71,36 @@ class FeishuMessageHandler:
         if not text.strip():
             return
 
+        # Parse command
+        command, remaining = self._parse_command(text)
+
+        if command == "help":
+            card = build_help_card()
+            self.client.send_card(chat_id, card)
+            return
+
+        if command == "summary":
+            video_url = self._extract_video_url(remaining)
+            if video_url:
+                await self._handle_video(chat_id, video_url, enable_summary=True, enable_fact_check=False)
+            else:
+                await self._handle_text(chat_id, remaining, enable_summary=True, enable_fact_check=False)
+            return
+
+        if command == "check":
+            video_url = self._extract_video_url(remaining)
+            if video_url:
+                await self._handle_video(chat_id, video_url, enable_summary=False, enable_fact_check=True)
+            else:
+                await self._handle_text(chat_id, remaining, enable_summary=False, enable_fact_check=True)
+            return
+
+        # No command — default behavior
         video_url = self._extract_video_url(text)
         if video_url:
             await self._handle_video(chat_id, video_url)
         else:
-            await self._handle_text(chat_id, text)
+            await self._handle_text(chat_id, text, enable_summary=False, enable_fact_check=True)
 
     async def handle_image_message(self, chat_id: str, image_key: str, message_id: str, event_id: str):
         """Handle an image message for fact-checking."""
@@ -107,7 +138,7 @@ class FeishuMessageHandler:
 
             # Build multimodal contents
             prompt_text = self.prompt_mgr.get_prompt()
-            contents = build_multimodal_contents(prompt_text, [image_data])
+            contents = llm_service.build_multimodal(prompt_text, [image_data])
 
             result = await llm_service.get_response(contents)
 
@@ -125,7 +156,7 @@ class FeishuMessageHandler:
                 else:
                     card_msg_id = self.client.send_card(chat_id, cont_card)
 
-            self._save_history(query_label, "success", result=result, images=[image_path])
+            self._save_history(query_label, "success", fact_check=result, images=[image_path])
 
         except Exception as e:
             logger.exception("Image fact-check failed")
@@ -156,8 +187,26 @@ class FeishuMessageHandler:
         cleaned = re.sub(r'@_\w+\s*', '', text)
         return cleaned.strip()
 
-    async def _handle_text(self, chat_id: str, query: str):
-        """Handle plain-text fact-check query."""
+    def _parse_command(self, text: str) -> tuple[str | None, str]:
+        """Parse command prefix, return (command, remaining_text).
+
+        Returns ("summary", url_text) / ("check", url_text) / ("help", "") / (None, text).
+        """
+        stripped = text.strip()
+        for prefix, cmd in _COMMAND_MAP.items():
+            if stripped.startswith(prefix):
+                remaining = stripped[len(prefix):].strip()
+                return cmd, remaining
+        return None, text
+
+    async def _handle_text(
+        self,
+        chat_id: str,
+        query: str,
+        enable_summary: bool = False,
+        enable_fact_check: bool = True,
+    ):
+        """Handle plain-text query with optional summary and/or fact-check."""
         # Send "processing" card
         card = build_processing_card(query)
         msg_id = self.client.send_card(chat_id, card)
@@ -167,25 +216,38 @@ class FeishuMessageHandler:
             if not llm_service:
                 raise RuntimeError("LLM Service not initialized")
 
-            formatted_prompt = self.prompt_mgr.format_prompt(query)
-            result = await llm_service.get_response(formatted_prompt)
+            summary_result = ""
+            check_result = ""
 
-            # Update card with result
-            result_card = build_text_result_card(query, result, success=True)
+            if enable_summary:
+                summary_prompt = self.prompt_mgr.format_summary_prompt(query)
+                summary_result = await llm_service.get_response(summary_prompt)
+
+            if enable_fact_check:
+                if enable_summary:
+                    await asyncio.sleep(3)
+                formatted_prompt = self.prompt_mgr.format_prompt(query)
+                check_result = await llm_service.get_response(formatted_prompt)
+
+            # Build result card
+            result_card = build_text_result_card(
+                query, check_result, success=True, summary=summary_result,
+            )
             if msg_id:
                 self.client.update_card(msg_id, result_card)
             else:
                 msg_id = self.client.send_card(chat_id, result_card)
 
-            # Send continuation cards for overflow content
-            for cont_card in build_text_continuation_cards(result):
+            # Send continuation cards for overflow content (fact-check part)
+            combined = check_result or summary_result
+            for cont_card in build_text_continuation_cards(combined):
                 if msg_id:
                     msg_id = self.client.reply_card(msg_id, cont_card)
                 else:
                     msg_id = self.client.send_card(chat_id, cont_card)
 
             # Save history
-            self._save_history(query, "success", result=result)
+            self._save_history(query, "success", summary=summary_result, fact_check=check_result)
 
         except Exception as e:
             logger.exception("Text fact-check failed")
@@ -197,18 +259,30 @@ class FeishuMessageHandler:
 
             self._save_history(query, "failed", error=str(e))
 
-    async def _handle_video(self, chat_id: str, video_url: str):
+    async def _handle_video(
+        self,
+        chat_id: str,
+        video_url: str,
+        enable_summary: bool = True,
+        enable_fact_check: bool = True,
+    ):
         """Handle video fact-check by launching the pipeline with progress callbacks."""
         # Detect platform
         try:
             platform = detect_platform(video_url)
         except ValueError as e:
-            error_card = build_progress_card(TaskStatus.FAILED, video_url, message=str(e))
+            error_card = build_progress_card(
+                TaskStatus.FAILED, video_url, message=str(e),
+                enable_summary=enable_summary, enable_fact_check=enable_fact_check,
+            )
             self.client.send_card(chat_id, error_card)
             return
 
         # Send initial progress card
-        card = build_progress_card(TaskStatus.DOWNLOADING, video_url)
+        card = build_progress_card(
+            TaskStatus.DOWNLOADING, video_url,
+            enable_summary=enable_summary, enable_fact_check=enable_fact_check,
+        )
         msg_id = self.client.send_card(chat_id, card)
 
         # Store result for the final callback
@@ -220,11 +294,20 @@ class FeishuMessageHandler:
             if status == TaskStatus.SUCCESS:
                 # Read the result from task files
                 result_text = final_result.get("fact_check", "")
-                updated_card = build_progress_card(status, video_url, result=result_text)
+                updated_card = build_progress_card(
+                    status, video_url, result=result_text,
+                    enable_summary=enable_summary, enable_fact_check=enable_fact_check,
+                )
             elif status == TaskStatus.FAILED:
-                updated_card = build_progress_card(status, video_url, message=message)
+                updated_card = build_progress_card(
+                    status, video_url, message=message,
+                    enable_summary=enable_summary, enable_fact_check=enable_fact_check,
+                )
             else:
-                updated_card = build_progress_card(status, video_url)
+                updated_card = build_progress_card(
+                    status, video_url,
+                    enable_summary=enable_summary, enable_fact_check=enable_fact_check,
+                )
 
             if msg_id:
                 self.client.update_card(msg_id, updated_card)
@@ -239,7 +322,11 @@ class FeishuMessageHandler:
             """Run pipeline and capture result for the success card."""
             task_dir = f"{pipeline.output_dir}/{task_id}"
             try:
-                await pipeline.run(task_id, video_url, platform)
+                await pipeline.run(
+                    task_id, video_url, platform,
+                    enable_summary=enable_summary,
+                    enable_fact_check=enable_fact_check,
+                )
                 # After success, read the result and update the card
                 import json, os
                 status_file = os.path.join(task_dir, "status.json")
@@ -247,9 +334,12 @@ class FeishuMessageHandler:
                     with open(status_file) as f:
                         data = json.load(f)
                     result_text = data.get("result", {}).get("fact_check", "")
-                    if result_text and msg_id:
+                    summary_text = data.get("result", {}).get("summary", "")
+                    if (result_text or summary_text) and msg_id:
                         success_card = build_progress_card(
-                            TaskStatus.SUCCESS, video_url, result=result_text
+                            TaskStatus.SUCCESS, video_url,
+                            result=result_text, summary=summary_text,
+                            enable_summary=enable_summary, enable_fact_check=enable_fact_check,
                         )
                         self.client.update_card(msg_id, success_card)
                         # Send continuation cards for overflow
@@ -263,7 +353,11 @@ class FeishuMessageHandler:
 
         asyncio.create_task(_run_pipeline())
 
-    def _save_history(self, query: str, status: str, result: str = "", error: str = "", images: list[str] | None = None):
+    def _save_history(
+        self, query: str, status: str, *,
+        summary: str = "", fact_check: str = "",
+        error: str = "", images: list[str] | None = None,
+    ):
         try:
             from backend.routers.history import history_manager
             record: dict = {
@@ -273,8 +367,13 @@ class FeishuMessageHandler:
                 "prompt_template": self.prompt_mgr.get_prompt(),
                 "status": status,
             }
-            if result:
-                record["result"] = result
+            if summary:
+                record["summary"] = summary
+            if fact_check:
+                record["fact_check"] = fact_check
+            primary = fact_check or summary
+            if primary:
+                record["result"] = primary
             if error:
                 record["error"] = error
             if images:
