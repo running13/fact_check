@@ -1293,10 +1293,24 @@
                         <div class="controls">
                             <div class="toggle-container">
                                 <label class="toggle-switch">
+                                    <input type="checkbox" id="textSummaryToggle" checked onchange="validateTextToggles()">
+                                    <span class="slider"></span>
+                                </label>
+                                <span class="toggle-label" onclick="document.getElementById('textSummaryToggle').click()">Summary</span>
+                            </div>
+                            <div class="toggle-container">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="textFactCheckToggle" checked onchange="validateTextToggles()">
+                                    <span class="slider"></span>
+                                </label>
+                                <span class="toggle-label" onclick="document.getElementById('textFactCheckToggle').click()">Fact Check</span>
+                            </div>
+                            <div class="toggle-container">
+                                <label class="toggle-switch">
                                     <input type="checkbox" id="streamToggle" checked>
                                     <span class="slider"></span>
                                 </label>
-                                <span class="toggle-label" onclick="document.getElementById('streamToggle').click()">Stream Response</span>
+                                <span class="toggle-label" onclick="document.getElementById('streamToggle').click()">Stream</span>
                             </div>
                             <button class="secondary" onclick="clearInput()">Clear</button>
                             <button id="streamBtn" class="primary" onclick="streamFact()">
@@ -1311,6 +1325,20 @@
                     <div id="video-mode" class="mode-content">
                         <input type="text" id="videoUrl" placeholder="Paste video URL (Bilibili, YouTube, Douyin, Kuaishou)...">
                         <div class="controls">
+                            <div class="toggle-container">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="summaryToggle" checked onchange="validateVideoToggles()">
+                                    <span class="slider"></span>
+                                </label>
+                                <span class="toggle-label" onclick="document.getElementById('summaryToggle').click()">Opinion Summary</span>
+                            </div>
+                            <div class="toggle-container">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="factCheckToggle" checked onchange="validateVideoToggles()">
+                                    <span class="slider"></span>
+                                </label>
+                                <span class="toggle-label" onclick="document.getElementById('factCheckToggle').click()">Fact Check</span>
+                            </div>
                             <button class="secondary" onclick="clearVideo()">Clear</button>
                             <button id="videoBtn" class="primary" onclick="startPipeline()">
                                 <span class="btn-text">Analyze Video</span>
@@ -1357,6 +1385,8 @@
                         <div class="pipeline-connector"></div>
                         <div class="pipeline-step" data-step="TRANSCRIBING">Transcribing</div>
                         <div class="pipeline-connector"></div>
+                        <div class="pipeline-step" data-step="SUMMARIZING">Summarizing</div>
+                        <div class="pipeline-connector"></div>
                         <div class="pipeline-step" data-step="FACT_CHECKING">Fact Checking</div>
                     </div>
 
@@ -1368,6 +1398,11 @@
                     <div id="transcript-section" class="result-section" style="display: none;">
                         <div class="result-section-title">Transcript</div>
                         <div class="transcript-text" id="transcript-text"></div>
+                    </div>
+
+                    <div id="summary-section" class="result-section" style="display: none;">
+                        <div class="result-section-title">Opinion Summary</div>
+                        <div id="summary-content" class="markdown-body"></div>
                     </div>
 
                     <div id="factcheck-section" class="result-section" style="display: none;">
@@ -1402,6 +1437,19 @@
                 </div>
             </details>
             <details>
+                <summary>Summary Prompt Configuration</summary>
+                <div class="prompt-editor">
+                    <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px;">
+                        Edit the prompt for video opinion summary. Use <code>{query}</code> as a placeholder for the timestamped transcript.
+                    </p>
+                    <textarea id="summaryTemplate" placeholder="Summarize the key opinions from this video transcript: {query}"></textarea>
+                    <div style="display: flex; justify-content: flex-end;">
+                        <button class="secondary" onclick="saveSummaryPrompt()"
+                            style="font-size: 0.85rem; padding: 6px 16px;">Save Summary Prompt</button>
+                    </div>
+                </div>
+            </details>
+            <details>
                 <summary>Cookie Configuration</summary>
                 <div class="cookie-editor" id="cookie-editor">
                     <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">
@@ -1418,8 +1466,15 @@
                 <summary>LLM Configuration</summary>
                 <div class="config-editor" id="llm-config-editor">
                     <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">
-                        Configure the Gemini API connection for fact checking.
+                        Configure the LLM API connection for fact checking.
                     </p>
+                    <div class="config-field">
+                        <label>Provider</label>
+                        <select id="llm-provider" onchange="onProviderChange()" style="width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--surface-border); background: var(--input-bg); color: var(--text-main); font-size: 0.9rem;">
+                            <option value="gemini">Gemini</option>
+                            <option value="openai">OpenAI</option>
+                        </select>
+                    </div>
                     <div class="config-field">
                         <label>API Key <span id="llm-key-status" class="cookie-status empty">Not set</span></label>
                         <input type="password" id="llm-api-key" placeholder="Enter Google API Key (leave empty to keep current)...">
@@ -1427,6 +1482,10 @@
                     <div class="config-field">
                         <label>Model Name</label>
                         <input type="text" id="llm-model-name" placeholder="e.g. gemini-2.0-flash">
+                    </div>
+                    <div class="config-field">
+                        <label>Fallback Model <span style="font-weight:400; color: var(--text-muted);">(optional, for retry on failure)</span></label>
+                        <input type="text" id="llm-fallback-model" placeholder="e.g. gemini-2.0-flash">
                     </div>
                     <div class="config-field">
                         <label>Base URL <span style="font-weight:400; color: var(--text-muted);">(optional, for proxy)</span></label>
@@ -1604,6 +1663,7 @@
                 const resp = await fetch('/api/prompt');
                 const data = await resp.json();
                 if (data.template) promptTemplate.value = data.template;
+                if (data.summary_template) document.getElementById('summaryTemplate').value = data.summary_template;
             } catch (e) { console.error("Failed to load prompt:", e); }
         }
 
@@ -1617,6 +1677,21 @@
                 if (resp.ok) flashSaveBtn(document.querySelector('.prompt-editor button'));
                 else alert("Failed to save prompt");
             } catch (e) { console.error(e); alert("Error saving prompt"); }
+        }
+
+        async function saveSummaryPrompt() {
+            try {
+                const resp = await fetch('/api/prompt', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ summary_template: document.getElementById('summaryTemplate').value })
+                });
+                if (resp.ok) {
+                    const editors = document.querySelectorAll('.prompt-editor');
+                    flashSaveBtn(editors[1].querySelector('button'));
+                }
+                else alert("Failed to save summary prompt");
+            } catch (e) { console.error(e); alert("Error saving summary prompt"); }
         }
 
         // ---- Cookies ----
@@ -1665,31 +1740,56 @@
         }
 
         // ---- LLM Config ----
+        function onProviderChange() {
+            const provider = document.getElementById('llm-provider').value;
+            const apiKeyInput = document.getElementById('llm-api-key');
+            const modelInput = document.getElementById('llm-model-name');
+            const baseUrlInput = document.getElementById('llm-base-url');
+            if (provider === 'openai') {
+                apiKeyInput.placeholder = apiKeyInput.dataset.hasKey === 'true'
+                    ? `Current: ${apiKeyInput.dataset.masked}` : 'Enter OpenAI API Key...';
+                modelInput.placeholder = 'e.g. gpt-4o';
+                baseUrlInput.placeholder = 'e.g. https://api.openai.com/v1';
+            } else {
+                apiKeyInput.placeholder = apiKeyInput.dataset.hasKey === 'true'
+                    ? `Current: ${apiKeyInput.dataset.masked}` : 'Enter Google API Key...';
+                modelInput.placeholder = 'e.g. gemini-2.0-flash';
+                baseUrlInput.placeholder = 'e.g. https://generativelanguage.googleapis.com';
+            }
+        }
+
         async function loadLLMConfig() {
             try {
                 const resp = await fetch('/api/llm-config');
                 const data = await resp.json();
+                const provider = data.provider || 'gemini';
+                document.getElementById('llm-provider').value = provider;
                 document.getElementById('llm-model-name').value = data.model_name || '';
+                document.getElementById('llm-fallback-model').value = data.fallback_model_name || '';
                 document.getElementById('llm-base-url').value = data.base_url || '';
-                document.getElementById('llm-api-key').value = '';
-                document.getElementById('llm-api-key').placeholder = data.has_api_key
-                    ? `Current: ${data.api_key_masked}` : 'Enter Google API Key...';
+                const apiKeyInput = document.getElementById('llm-api-key');
+                apiKeyInput.value = '';
+                apiKeyInput.dataset.hasKey = data.has_api_key ? 'true' : 'false';
+                apiKeyInput.dataset.masked = data.api_key_masked || '';
                 const badge = document.getElementById('llm-key-status');
                 badge.className = `cookie-status ${data.has_api_key ? 'set' : 'empty'}`;
                 badge.textContent = data.has_api_key ? 'Set' : 'Not set';
+                onProviderChange();
             } catch (e) { console.error("Failed to load LLM config:", e); }
         }
 
         async function saveLLMConfig() {
+            const provider = document.getElementById('llm-provider').value;
             const apiKey = document.getElementById('llm-api-key').value;
             const modelName = document.getElementById('llm-model-name').value.trim();
+            const fallbackModel = document.getElementById('llm-fallback-model').value.trim();
             const baseUrl = document.getElementById('llm-base-url').value.trim();
             if (!modelName) { alert("Model name is required."); return; }
             try {
                 const resp = await fetch('/api/llm-config', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ api_key: apiKey || null, model_name: modelName, base_url: baseUrl })
+                    body: JSON.stringify({ provider, api_key: apiKey || null, model_name: modelName, base_url: baseUrl, fallback_model_name: fallbackModel })
                 });
                 if (resp.ok) {
                     const data = await resp.json();
@@ -1697,9 +1797,11 @@
                     const badge = document.getElementById('llm-key-status');
                     badge.className = `cookie-status ${data.has_api_key ? 'set' : 'empty'}`;
                     badge.textContent = data.has_api_key ? 'Set' : 'Not set';
-                    document.getElementById('llm-api-key').value = '';
-                    document.getElementById('llm-api-key').placeholder = data.has_api_key
-                        ? `Current: ${data.api_key_masked}` : 'Enter Google API Key...';
+                    const apiKeyInput = document.getElementById('llm-api-key');
+                    apiKeyInput.value = '';
+                    apiKeyInput.dataset.hasKey = data.has_api_key ? 'true' : 'false';
+                    apiKeyInput.dataset.masked = data.api_key_masked || '';
+                    onProviderChange();
                 } else alert("Failed to save LLM config");
             } catch (e) { console.error(e); alert("Error saving LLM config"); }
         }
@@ -1741,72 +1843,174 @@
         }
 
         // ---- Text fact check ----
+        function validateTextToggles() {
+            const summary = document.getElementById('textSummaryToggle').checked;
+            const factCheck = document.getElementById('textFactCheckToggle').checked;
+            streamBtn.disabled = !summary && !factCheck;
+        }
+
+        function _buildCheckUrl(query, enableSummary, enableFactCheck) {
+            const params = new URLSearchParams({ query });
+            if (enableSummary) params.set('enable_summary', 'true');
+            if (!enableFactCheck) params.set('enable_fact_check', 'false');
+            return params;
+        }
+
+        /** Stream plain text into a target element */
+        async function _streamPlainText(response, targetEl) {
+            let text = "";
+            targetEl.innerHTML = '<span class="cursor"></span>';
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                text += decoder.decode(value, { stream: true });
+                targetEl.innerHTML = DOMPurify.sanitize(marked.parse(text)) + '<span class="cursor"></span>';
+            }
+            targetEl.innerHTML = DOMPurify.sanitize(marked.parse(text));
+            return text;
+        }
+
+        /** Stream NDJSON into two target elements (summary + fact_check sections) */
+        async function _streamNdjson(response, summaryEl, factcheckEl) {
+            let summaryText = "", checkText = "";
+            let currentSection = null;
+            summaryEl.innerHTML = '<span class="cursor"></span>';
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                let newlineIdx;
+                while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
+                    const line = buffer.substring(0, newlineIdx).trim();
+                    buffer = buffer.substring(newlineIdx + 1);
+                    if (!line) continue;
+                    let parsed;
+                    try { parsed = JSON.parse(line); } catch { continue; }
+                    if (parsed.s === 'error') throw new Error(parsed.c);
+                    if (parsed.s === 'summary') {
+                        summaryText += parsed.c;
+                        summaryEl.innerHTML = DOMPurify.sanitize(marked.parse(summaryText)) + '<span class="cursor"></span>';
+                    } else if (parsed.s === 'fact_check') {
+                        if (currentSection !== 'fact_check') {
+                            // summary done — remove its cursor, start fact_check cursor
+                            summaryEl.innerHTML = DOMPurify.sanitize(marked.parse(summaryText));
+                            factcheckEl.innerHTML = '<span class="cursor"></span>';
+                        }
+                        checkText += parsed.c;
+                        factcheckEl.innerHTML = DOMPurify.sanitize(marked.parse(checkText)) + '<span class="cursor"></span>';
+                    }
+                    currentSection = parsed.s;
+                }
+            }
+            summaryEl.innerHTML = DOMPurify.sanitize(marked.parse(summaryText));
+            factcheckEl.innerHTML = DOMPurify.sanitize(marked.parse(checkText));
+        }
+
         async function streamFact() {
             const query = queryInput.value.trim();
             const hasImages = uploadedImages.length > 0;
             if (!query && !hasImages) { alert("Please enter some text or upload an image to check."); return; }
 
+            const enableSummary = document.getElementById('textSummaryToggle').checked;
+            const enableFactCheck = document.getElementById('textFactCheckToggle').checked;
+            if (!enableSummary && !enableFactCheck) {
+                alert("Please enable at least one option: Summary or Fact Check.");
+                return;
+            }
+
             setLoading(true);
             resultContent.innerHTML = '';
             const isStreaming = document.getElementById('streamToggle').checked;
-            let accumulatedText = "";
+            const bothEnabled = enableSummary && enableFactCheck;
 
             try {
-                if (hasImages) {
-                    // POST with FormData for multimodal
-                    const formData = new FormData();
-                    formData.append('query', query);
-                    for (const img of uploadedImages) {
-                        formData.append('images', img.file);
-                    }
-                    if (isStreaming) {
-                        resultContent.innerHTML = '<span class="cursor"></span>';
-                        const response = await fetch('/api/check/stream', { method: 'POST', body: formData });
-                        if (!response.ok) throw new Error(`Server error: ${response.status}`);
-                        const reader = response.body.getReader();
-                        const decoder = new TextDecoder();
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            accumulatedText += decoder.decode(value, { stream: true });
-                            resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText)) + '<span class="cursor"></span>';
+                if (bothEnabled) {
+                    // Two-section layout
+                    resultContent.innerHTML = `
+                        <div class="result-section">
+                            <div class="result-section-title">Opinion Summary</div>
+                            <div class="markdown-body" id="text-summary-target"></div>
+                        </div>
+                        <div class="result-section">
+                            <div class="result-section-title">Fact Check Result</div>
+                            <div class="markdown-body" id="text-factcheck-target"></div>
+                        </div>`;
+                    const summaryTarget = document.getElementById('text-summary-target');
+                    const factcheckTarget = document.getElementById('text-factcheck-target');
+
+                    if (hasImages) {
+                        const formData = new FormData();
+                        formData.append('query', query);
+                        formData.append('enable_summary', 'true');
+                        formData.append('enable_fact_check', 'true');
+                        for (const img of uploadedImages) formData.append('images', img.file);
+                        if (isStreaming) {
+                            const resp = await fetch('/api/check/stream', { method: 'POST', body: formData });
+                            if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
+                            await _streamNdjson(resp, summaryTarget, factcheckTarget);
+                        } else {
+                            const resp = await fetch('/api/check', { method: 'POST', body: formData });
+                            const data = await resp.json();
+                            if (data.error) throw new Error(data.error);
+                            summaryTarget.innerHTML = DOMPurify.sanitize(marked.parse(data.summary || ''));
+                            factcheckTarget.innerHTML = DOMPurify.sanitize(marked.parse(data.fact_check || ''));
                         }
-                        resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText));
                     } else {
-                        const response = await fetch('/api/check', { method: 'POST', body: formData });
-                        const data = await response.json();
-                        if (data.error) throw new Error(data.error);
-                        accumulatedText = data.result || "No result returned.";
-                        resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText));
+                        const params = _buildCheckUrl(query, true, true);
+                        if (isStreaming) {
+                            const resp = await fetch(`/api/check/stream?${params}`);
+                            if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
+                            await _streamNdjson(resp, summaryTarget, factcheckTarget);
+                        } else {
+                            const resp = await fetch(`/api/check?${params}`);
+                            const data = await resp.json();
+                            if (data.error) throw new Error(data.error);
+                            summaryTarget.innerHTML = DOMPurify.sanitize(marked.parse(data.summary || ''));
+                            factcheckTarget.innerHTML = DOMPurify.sanitize(marked.parse(data.fact_check || ''));
+                        }
                     }
                 } else {
-                    // Text-only: use existing GET endpoints
-                    if (isStreaming) {
-                        resultContent.innerHTML = '<span class="cursor"></span>';
-                        const response = await fetch(`/api/check/stream?query=${encodeURIComponent(query)}`);
-                        if (!response.ok) throw new Error(`Server error: ${response.status}`);
-                        const reader = response.body.getReader();
-                        const decoder = new TextDecoder();
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            accumulatedText += decoder.decode(value, { stream: true });
-                            resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText)) + '<span class="cursor"></span>';
+                    // Single mode — flat output
+                    if (hasImages) {
+                        const formData = new FormData();
+                        formData.append('query', query);
+                        formData.append('enable_summary', String(enableSummary));
+                        formData.append('enable_fact_check', String(enableFactCheck));
+                        for (const img of uploadedImages) formData.append('images', img.file);
+                        if (isStreaming) {
+                            const resp = await fetch('/api/check/stream', { method: 'POST', body: formData });
+                            if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
+                            await _streamPlainText(resp, resultContent);
+                        } else {
+                            const resp = await fetch('/api/check', { method: 'POST', body: formData });
+                            const data = await resp.json();
+                            if (data.error) throw new Error(data.error);
+                            resultContent.innerHTML = DOMPurify.sanitize(marked.parse(data.result || "No result returned."));
                         }
-                        resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText));
                     } else {
-                        const response = await fetch(`/api/check?query=${encodeURIComponent(query)}`);
-                        const data = await response.json();
-                        if (data.error) throw new Error(data.error);
-                        accumulatedText = data.result || "No result returned.";
-                        resultContent.innerHTML = DOMPurify.sanitize(marked.parse(accumulatedText));
+                        const params = _buildCheckUrl(query, enableSummary, enableFactCheck);
+                        if (isStreaming) {
+                            const resp = await fetch(`/api/check/stream?${params}`);
+                            if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
+                            await _streamPlainText(resp, resultContent);
+                        } else {
+                            const resp = await fetch(`/api/check?${params}`);
+                            const data = await resp.json();
+                            if (data.error) throw new Error(data.error);
+                            resultContent.innerHTML = DOMPurify.sanitize(marked.parse(data.result || "No result returned."));
+                        }
                     }
                 }
                 setStatus("Completed", "success");
             } catch (error) {
                 console.error(error);
                 const errorHtml = `<div style="color: var(--error); margin-top: 10px; padding: 10px; background: rgba(239, 68, 68, 0.1); border-radius: 8px;"><strong>Error:</strong> ${error.message}</div>`;
-                resultContent.innerHTML = (accumulatedText ? DOMPurify.sanitize(marked.parse(accumulatedText)) : '') + errorHtml;
+                resultContent.innerHTML += errorHtml;
                 setStatus("Failed", "error");
             } finally {
                 setLoading(false);
@@ -1815,9 +2019,44 @@
         }
 
         // ---- Video pipeline ----
+        function validateVideoToggles() {
+            const summary = document.getElementById('summaryToggle').checked;
+            const factCheck = document.getElementById('factCheckToggle').checked;
+            document.getElementById('videoBtn').disabled = !summary && !factCheck;
+        }
+
+        function getEnabledSteps() {
+            const summary = document.getElementById('summaryToggle').checked;
+            const factCheck = document.getElementById('factCheckToggle').checked;
+            const steps = ['DOWNLOADING', 'TRANSCRIBING'];
+            if (summary) steps.push('SUMMARIZING');
+            if (factCheck) steps.push('FACT_CHECKING');
+            return steps;
+        }
+
+        function renderPipelineProgress() {
+            const steps = getEnabledSteps();
+            const container = document.getElementById('pipeline-progress');
+            const labels = {
+                DOWNLOADING: 'Downloading', TRANSCRIBING: 'Transcribing',
+                SUMMARIZING: 'Summarizing', FACT_CHECKING: 'Fact Checking',
+            };
+            container.innerHTML = steps.map((step, i) => {
+                const html = `<div class="pipeline-step" data-step="${step}">${labels[step]}</div>`;
+                return i < steps.length - 1 ? html + '<div class="pipeline-connector"></div>' : html;
+            }).join('');
+        }
+
         async function startPipeline() {
             const videoUrl = document.getElementById('videoUrl').value.trim();
             if (!videoUrl) { alert("Please paste a video URL."); return; }
+
+            const enableSummary = document.getElementById('summaryToggle').checked;
+            const enableFactCheck = document.getElementById('factCheckToggle').checked;
+            if (!enableSummary && !enableFactCheck) {
+                alert("Please enable at least one option: Opinion Summary or Fact Check.");
+                return;
+            }
 
             const videoBtn = document.getElementById('videoBtn');
             const videoBtnText = videoBtn.querySelector('.btn-text');
@@ -1830,9 +2069,11 @@
             container.style.display = 'block';
             document.getElementById('pipeline-status').textContent = 'Submitting...';
             document.getElementById('pipeline-status').className = 'status-badge streaming';
+            renderPipelineProgress();
             resetPipelineSteps();
             document.getElementById('video-info').style.display = 'none';
             document.getElementById('transcript-section').style.display = 'none';
+            document.getElementById('summary-section').style.display = 'none';
             document.getElementById('factcheck-section').style.display = 'none';
             document.getElementById('pipeline-error').style.display = 'none';
 
@@ -1840,7 +2081,11 @@
                 const response = await fetch('/api/pipeline', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ video_url: videoUrl })
+                    body: JSON.stringify({
+                        video_url: videoUrl,
+                        enable_summary: enableSummary,
+                        enable_fact_check: enableFactCheck,
+                    })
                 });
                 if (!response.ok) throw new Error(`Server error: ${response.status}`);
                 const data = await response.json();
@@ -1898,12 +2143,13 @@
             document.querySelectorAll('.pipeline-connector').forEach(c => c.classList.remove('done'));
         }
 
-        const STEP_ORDER = ['DOWNLOADING', 'TRANSCRIBING', 'FACT_CHECKING'];
+        const ALL_STEPS = ['DOWNLOADING', 'TRANSCRIBING', 'SUMMARIZING', 'FACT_CHECKING'];
 
         function updatePipelineSteps(currentStatus) {
+            const activeSteps = getEnabledSteps();
             const steps = document.querySelectorAll('.pipeline-step');
             const connectors = document.querySelectorAll('.pipeline-connector');
-            const currentIdx = STEP_ORDER.indexOf(currentStatus);
+            const currentIdx = activeSteps.indexOf(currentStatus);
 
             steps.forEach((step, i) => {
                 step.classList.remove('active', 'done', 'error');
@@ -1926,7 +2172,7 @@
 
         function formatStatus(status) {
             return { PENDING:'Pending...', DOWNLOADING:'Downloading...', TRANSCRIBING:'Transcribing...',
-                     FACT_CHECKING:'Fact Checking...', SUCCESS:'Completed', FAILED:'Failed' }[status] || status;
+                     SUMMARIZING:'Summarizing...', FACT_CHECKING:'Fact Checking...', SUCCESS:'Completed', FAILED:'Failed' }[status] || status;
         }
 
         function displayPipelineResult(result) {
@@ -1943,6 +2189,10 @@
             if (result.transcript) {
                 document.getElementById('transcript-text').textContent = result.transcript;
                 document.getElementById('transcript-section').style.display = 'block';
+            }
+            if (result.summary) {
+                document.getElementById('summary-content').innerHTML = DOMPurify.sanitize(marked.parse(result.summary));
+                document.getElementById('summary-section').style.display = 'block';
             }
             if (result.fact_check) {
                 document.getElementById('factcheck-content').innerHTML = DOMPurify.sanitize(marked.parse(result.fact_check));
@@ -2023,7 +2273,9 @@
                             <div class="modal-section-title">Input</div>
                             <div style="white-space: pre-wrap; font-size: 0.9rem;">${DOMPurify.sanitize(r.input || '')}</div>
                         </div>
-                        ${r.result ? `<div class="modal-section"><div class="modal-section-title">Result</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.result))}</div></div>` : ''}
+                        ${r.summary ? `<div class="modal-section"><div class="modal-section-title">Opinion Summary</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.summary))}</div></div>` : ''}
+                        ${r.fact_check ? `<div class="modal-section"><div class="modal-section-title">Fact Check Result</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.fact_check))}</div></div>` : ''}
+                        ${(!r.summary && !r.fact_check && r.result) ? `<div class="modal-section"><div class="modal-section-title">Result</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.result))}</div></div>` : ''}
                         ${r.error ? `<div class="modal-section"><div class="modal-section-title">Error</div><div style="color: var(--error);">${DOMPurify.sanitize(r.error)}</div></div>` : ''}
                     `;
                 } else if (r.type === 'video') {
@@ -2038,6 +2290,7 @@
                             </div>
                         </div>
                         ${r.transcript ? `<div class="modal-section"><div class="modal-section-title">Transcript</div><div class="transcript-text">${DOMPurify.sanitize(r.transcript)}</div></div>` : ''}
+                        ${r.summary ? `<div class="modal-section"><div class="modal-section-title">Opinion Summary</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.summary))}</div></div>` : ''}
                         ${r.fact_check ? `<div class="modal-section"><div class="modal-section-title">Fact Check Result</div><div class="markdown-body">${DOMPurify.sanitize(marked.parse(r.fact_check))}</div></div>` : ''}
                         ${r.error ? `<div class="modal-section"><div class="modal-section-title">Error</div><div style="color: var(--error);">${DOMPurify.sanitize(r.error)}</div></div>` : ''}
                     `;

@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from backend.services.llm import GeminiService, LLMService
+from backend.services.llm import GeminiService, LLMService, OpenAIService, RetryLLMService
 from backend.services.llm_config import LLMConfigManager
 from backend.services.prompt_manager import PromptManager
 from backend.routers import check, prompt, pipeline, health, cookies, llm_config, history, feishu
@@ -21,12 +21,21 @@ def reinit_llm():
     """Reinitialize the LLM service from saved config."""
     global llm_service
     cfg = llm_config_manager.get()
+    provider = cfg.get("provider", "gemini")
     api_key = cfg.get("api_key", "")
     model_name = cfg.get("model_name", "")
     base_url = cfg.get("base_url", "") or None
+    fallback_model = cfg.get("fallback_model_name", "")
     if api_key and api_key != "your_google_api_key_here" and model_name:
-        llm_service = GeminiService(api_key, model_name, base_url)
-        print(f"Initialized GeminiService with model {model_name}")
+        if provider == "openai":
+            primary = OpenAIService(api_key, model_name, base_url)
+            fallback = OpenAIService(api_key, fallback_model, base_url) if fallback_model else None
+        else:
+            primary = GeminiService(api_key, model_name, base_url)
+            fallback = GeminiService(api_key, fallback_model, base_url) if fallback_model else None
+        llm_service = RetryLLMService(primary, fallback)
+        fallback_info = f" (fallback: {fallback_model})" if fallback_model else ""
+        print(f"Initialized LLM service with {provider} model {model_name}{fallback_info}")
     else:
         llm_service = None
         print("LLM config incomplete. LLM features disabled.")

@@ -20,9 +20,22 @@ _CHUNK_SIZE = 2000
 _VIDEO_STAGES = [
     (TaskStatus.DOWNLOADING, "下载"),
     (TaskStatus.TRANSCRIBING, "转写"),
+    (TaskStatus.SUMMARIZING, "总结"),
     (TaskStatus.FACT_CHECKING, "核查"),
     (TaskStatus.SUCCESS, "完成"),
 ]
+
+
+def _filter_stages(
+    enable_summary: bool = True, enable_fact_check: bool = True
+) -> list[tuple[TaskStatus, str]]:
+    """Return VIDEO_STAGES filtered by enabled steps."""
+    skip = set()
+    if not enable_summary:
+        skip.add(TaskStatus.SUMMARIZING)
+    if not enable_fact_check:
+        skip.add(TaskStatus.FACT_CHECKING)
+    return [(s, l) for s, l in _VIDEO_STAGES if s not in skip]
 
 
 # ── Markdown conversion ────────────────────────────────────────────────────
@@ -123,14 +136,19 @@ def _split_content(text: str, chunk_size: int = _CHUNK_SIZE) -> list[str]:
 # ── Progress display ────────────────────────────────────────────────────────
 
 
-def _progress_text(current_status: TaskStatus) -> str:
+def _progress_text(
+    current_status: TaskStatus,
+    enable_summary: bool = True,
+    enable_fact_check: bool = True,
+) -> str:
     """Build a progress-bar string with the current stage highlighted.
 
     Example: ~~下载~~ → **▶ 转写** → 核查 → 完成
     """
+    stages = _filter_stages(enable_summary, enable_fact_check)
     parts: list[str] = []
     found = False
-    for status, label in _VIDEO_STAGES:
+    for status, label in stages:
         if status == current_status:
             parts.append(f"**▶ {label}**")
             found = True
@@ -157,6 +175,9 @@ def build_progress_card(
     video_url: str,
     message: str = "",
     result: str = "",
+    summary: str = "",
+    enable_summary: bool = True,
+    enable_fact_check: bool = True,
 ) -> dict:
     """Build a card for video fact-check progress updates.
 
@@ -183,7 +204,7 @@ def build_progress_card(
     if status not in (TaskStatus.SUCCESS, TaskStatus.FAILED):
         elements.append({
             "tag": "markdown",
-            "content": _progress_text(status),
+            "content": _progress_text(status, enable_summary, enable_fact_check),
         })
 
     # Error message
@@ -193,11 +214,29 @@ def build_progress_card(
             "content": f"**错误信息:** {message}",
         })
 
+    # Summary section
+    if status == TaskStatus.SUCCESS and summary:
+        converted_summary = _convert_markdown(summary)
+        summary_chunks = _split_content(converted_summary)
+        elements.append({"tag": "hr"})
+        elements.append({
+            "tag": "markdown",
+            "content": "**观点总结:**",
+        })
+        elements.append({
+            "tag": "markdown",
+            "content": summary_chunks[0],
+        })
+
     # Result — first chunk goes into this card
     if status == TaskStatus.SUCCESS and result:
         converted = _convert_markdown(result)
         chunks = _split_content(converted)
         elements.append({"tag": "hr"})
+        elements.append({
+            "tag": "markdown",
+            "content": "**事实核查:**",
+        })
         elements.append({
             "tag": "markdown",
             "content": chunks[0],
@@ -242,7 +281,7 @@ def build_continuation_cards(result: str) -> list[dict]:
     return cards
 
 
-def build_text_result_card(query: str, result: str, success: bool) -> dict:
+def build_text_result_card(query: str, result: str, success: bool, summary: str = "") -> dict:
     """Build a card for text fact-check results (first chunk)."""
     color = "green" if success else "red"
     header_title = "事实核查结果" if success else "事实核查 - 失败"
@@ -255,18 +294,39 @@ def build_text_result_card(query: str, result: str, success: bool) -> dict:
     })
 
     if success:
-        converted = _convert_markdown(result)
-        chunks = _split_content(converted)
-        elements.append({"tag": "hr"})
-        elements.append({
-            "tag": "markdown",
-            "content": chunks[0],
-        })
-        if len(chunks) > 1:
+        # Summary section (if provided)
+        if summary:
+            converted_summary = _convert_markdown(summary)
+            summary_chunks = _split_content(converted_summary)
+            elements.append({"tag": "hr"})
             elements.append({
                 "tag": "markdown",
-                "content": f"*...续 {len(chunks) - 1} 条消息*",
+                "content": "**观点总结:**",
             })
+            elements.append({
+                "tag": "markdown",
+                "content": summary_chunks[0],
+            })
+
+        # Fact-check section (if provided)
+        if result:
+            converted = _convert_markdown(result)
+            chunks = _split_content(converted)
+            elements.append({"tag": "hr"})
+            if summary:
+                elements.append({
+                    "tag": "markdown",
+                    "content": "**事实核查:**",
+                })
+            elements.append({
+                "tag": "markdown",
+                "content": chunks[0],
+            })
+            if len(chunks) > 1:
+                elements.append({
+                    "tag": "markdown",
+                    "content": f"*...续 {len(chunks) - 1} 条消息*",
+                })
     else:
         elements.append({
             "tag": "markdown",
@@ -316,5 +376,31 @@ def build_processing_card(query: str) -> dict:
                 "tag": "markdown",
                 "content": f"**查询:** {query}\n\n正在核查中，请稍候...",
             },
+        ],
+    }
+
+
+def build_help_card() -> dict:
+    """Build a help card listing available commands."""
+    help_text = (
+        "**可用指令：**\n\n"
+        "**`/总结 <内容>`**  `/summary <content>`\n"
+        "仅对内容进行观点总结（支持视频链接或文本）\n\n"
+        "**`/核查 <内容>`**  `/check <content>`\n"
+        "仅对内容进行事实核查（支持视频链接或文本）\n\n"
+        "**`/帮助`**  `/help`\n"
+        "显示本帮助信息\n\n"
+        "**直接发送视频链接**\n"
+        "同时进行观点总结和事实核查\n\n"
+        "**直接发送文本**\n"
+        "对文本内容进行事实核查"
+    )
+    return {
+        "header": {
+            "template": "blue",
+            "title": {"tag": "plain_text", "content": "使用帮助"},
+        },
+        "elements": [
+            {"tag": "markdown", "content": help_text},
         ],
     }

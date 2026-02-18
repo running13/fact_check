@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY: str = "your_google_api_key_here"
     MODEL_NAME: str = "gemini-pro"
     BASE_URL: str | None = None
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = ""
     WHISPER_SERVICE_URL: str = "http://localhost:8001"
     BILIBILI_COOKIES_FILE: str = ""
     DOUYIN_COOKIES: str = ""
