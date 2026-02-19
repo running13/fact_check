@@ -3,7 +3,7 @@ import json
 import os
 from typing import Callable
 
-from backend.config import get_settings
+from backend.services.llm_config import LLMConfigManager
 from backend.downloaders import get_downloader
 from backend.models.download import AudioDownloadResult
 from backend.models.task import TaskStatus
@@ -18,10 +18,11 @@ class PipelineService:
     """视频事实核查 Pipeline: 下载 → 字幕/转写 → 核查"""
 
     def __init__(self, on_status_change: Callable[[TaskStatus, str], None] | None = None):
-        settings = get_settings()
+        cfg = LLMConfigManager().get()
         self.output_dir = TASK_RESULTS_DIR
         os.makedirs(self.output_dir, exist_ok=True)
-        self.whisper_client = WhisperClient(settings.WHISPER_SERVICE_URL)
+        whisper_url = cfg.get("whisper_service_url") or "http://localhost:8001"
+        self.whisper_client = WhisperClient(whisper_url)
         self.prompt_mgr = PromptManager()
         self._on_status_change = on_status_change
 

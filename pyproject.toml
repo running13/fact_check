@@ -17,6 +17,7 @@ dependencies = [
     "lark-oapi>=1.5.0",
     "python-socks[asyncio]>=2.8.1",
     "openai>=1.0.0",
+    "notion-client>=2.0.0",
 ]
 
 [dependency-groups]

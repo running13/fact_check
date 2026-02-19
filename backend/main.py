@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.services.llm import GeminiService, LLMService, OpenAIService, RetryLLMService
 from backend.services.llm_config import LLMConfigManager
 from backend.services.prompt_manager import PromptManager
-from backend.routers import check, prompt, pipeline, health, cookies, llm_config, history, feishu
+from backend.routers import check, prompt, pipeline, health, cookies, llm_config, history, feishu, notion
 
 # Global service instances
 llm_service: LLMService | None = None
@@ -26,7 +26,7 @@ def reinit_llm():
     model_name = cfg.get("model_name", "")
     base_url = cfg.get("base_url", "") or None
     fallback_model = cfg.get("fallback_model_name", "")
-    if api_key and api_key != "your_google_api_key_here" and model_name:
+    if api_key and model_name:
         if provider == "openai":
             primary = OpenAIService(api_key, model_name, base_url)
             fallback = OpenAIService(api_key, fallback_model, base_url) if fallback_model else None
@@ -66,6 +66,8 @@ app.include_router(health.router, prefix="/api")
 app.include_router(cookies.router, prefix="/api")
 app.include_router(llm_config.router, prefix="/api")
 app.include_router(history.router, prefix="/api")
+app.include_router(feishu.router, prefix="/api")
+app.include_router(notion.router, prefix="/api")
 
 os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")

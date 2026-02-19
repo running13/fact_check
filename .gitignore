@@ -19,6 +19,9 @@ cookies_config.json
 # LLM config (contains API key)
 llm_config.json
 
+# Notion config (contains token)
+notion_config.json
+
 # History data
 history.json
 

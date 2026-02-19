@@ -1,6 +1,6 @@
 # Fact Check AI
 
-视频/图片/文本事实核查工具。支持多平台视频 URL、图片上传、文本输入，通过 Gemini + Google Search Grounding 自动核查事实。集成飞书机器人，可在群聊中直接使用。
+视频/图片/文本事实核查工具。支持多平台视频 URL、图片上传、文本输入，通过 Gemini/OpenAI + Google Search Grounding 自动核查事实。集成飞书机器人和 Notion 同步，支持知识管理和持久化备份。
 
 ## 架构
 
@@ -14,6 +14,8 @@
 │  ├── /api/pipeline       视频核查流程             │
 │  ├── /api/history        历史记录管理             │
 │  ├── /api/llm-config     大模型配置               │
+│  ├── /api/notion-config  Notion 同步配置          │
+│  ├── /api/notion/sync    手动同步到 Notion         │
 │  ├── /api/prompt         提示词管理               │
 │  ├── /api/cookies        平台 Cookie 管理         │
 │  ├── /api/health         健康检查                 │
@@ -27,6 +29,10 @@
 │  │   ├── 图片消息 → 多模态核查                     │
 │  │   └── 视频链接 → 视频核查流程                   │
 │  │                                               │
+│  ├── notion/             Notion 同步              │
+│  │   ├── 自动同步: 核查完成后自动写入               │
+│  │   └── 手动同步: 历史记录一键同步                 │
+│  │                                               │
 │  └── frontend/           单页面 Web UI            │
 └──────────────┬───────────────────────────────────┘
                │ HTTP POST /transcribe
@@ -37,9 +43,10 @@
 ```
 
 **核心流程：**
-- 文本 → Gemini + Google Search Grounding 事实核查
+- 文本 → Gemini/OpenAI + Google Search Grounding 事实核查
 - 图片 + 文本 → 多模态 Gemini 事实核查
-- 视频 URL → 下载音频 → 获取字幕/Whisper 转写 → Gemini 事实核查
+- 视频 URL → 下载音频 → 获取字幕/Whisper 转写 → 观点总结 + 事实核查
+- 核查结果 → 自动/手动同步到 Notion 子页面
 
 ## 目录结构
 
@@ -55,16 +62,19 @@ fact_check/
 │   │   ├── prompt.py              # 提示词模板管理
 │   │   ├── cookies.py             # 平台 Cookie 管理
 │   │   ├── llm_config.py          # 大模型配置管理
+│   │   ├── notion.py              # Notion 同步 API
 │   │   ├── feishu.py              # 飞书 WebSocket 集成
 │   │   └── health.py              # 健康检查
 │   ├── services/
-│   │   ├── llm.py                 # GeminiService (Grounding 核查 + 引用提取)
+│   │   ├── llm.py                 # GeminiService / OpenAIService (多模型)
 │   │   ├── pipeline.py            # 视频核查 Pipeline 编排
 │   │   ├── whisper_client.py      # Whisper HTTP 客户端
 │   │   ├── prompt_manager.py      # 提示词模板管理
 │   │   ├── llm_config.py          # LLM 配置持久化
+│   │   ├── notion_config.py       # Notion 配置持久化
+│   │   ├── notion_client.py       # Notion 写入服务 (Markdown → Blocks)
 │   │   ├── cookie_manager.py      # 平台 Cookie 管理
-│   │   ├── history_manager.py     # 历史记录管理 (线程安全)
+│   │   ├── history_manager.py     # 历史记录管理 (线程安全, 自动同步)
 │   │   ├── feishu_client.py       # 飞书 SDK 封装 (消息卡片)
 │   │   ├── feishu_handler.py      # 飞书消息处理逻辑
 │   │   └── feishu_card.py         # 飞书卡片模板构建
@@ -95,7 +105,8 @@ fact_check/
 ├── pyproject.toml
 ├── prompt_config.json             # 提示词模板
 ├── cookies_config.json            # 平台 Cookie 存储
-└── llm_config.json                # LLM 配置存储
+├── llm_config.json                # LLM 配置存储
+└── notion_config.json             # Notion 配置存储
 ```
 
 ## 快速开始
@@ -114,21 +125,17 @@ fact_check/
 git clone <repo-url> && cd fact_check
 ```
 
-### 2. 配置环境变量
+### 2. 配置
 
-```bash
-cp .env.example .env
-```
+所有核心配置均可在前端页面的 **Settings** 面板中管理，无需手动编辑配置文件：
 
-编辑 `.env`，填入你的 Google API Key。也可以启动后在前端页面的 **LLM Configuration** 面板中配置。
+- **LLM Configuration** — API Key、模型名称、代理地址、Whisper 服务地址
+- **Notion Configuration** — Notion Integration Token、目标页面 ID
 
-关键配置项：
+环境变量（`.env`）仅用于飞书机器人和视频解析 API 等可选功能：
 
 | 变量 | 说明 | 必填 |
 |------|------|------|
-| `GOOGLE_API_KEY` | Google Gemini API Key | 是 |
-| `MODEL_NAME` | 模型名称 | 否 (默认 gemini-pro) |
-| `BASE_URL` | API 代理地址 | 否 |
 | `VIDEO_API_URL` | 视频解析 API 地址 | 否 |
 | `VIDEO_API_CLIENT_ID` | 解析 API Client ID | 否 |
 | `VIDEO_API_SECRET_KEY` | 解析 API Secret Key | 否 |
@@ -203,17 +210,40 @@ make whisper-status
 - 发送图片 → 多模态事实核查
 - 发送视频链接 → 触发视频核查流程，实时进度卡片更新
 
+### Notion 同步
+
+将核查和总结结果同步到 Notion，作为知识管理和持久化备份。
+
+**配置步骤：**
+
+1. 访问 [notion.com/my-integrations](https://www.notion.com/my-integrations) 创建 Integration
+2. 复制 Internal Integration Token
+3. 在 Notion 中打开目标页面 → ⋯ → Add connections → 选择你的 Integration
+4. 复制页面链接中的 Page ID（URL 中 32 位字符串）
+5. 在前端 Settings → Notion Configuration 中填入 Token 和 Page ID，勾选启用
+
+**功能特性：**
+
+- **自动同步**：核查/总结完成后自动创建 Notion 子页面（仅同步成功的记录）
+- **手动同步**：历史记录中点击 📤 按钮或详情页中点击 "Sync to Notion"
+- **去重机制**：已同步的记录不会重复创建，点击同步直接打开已有页面
+- **格式保留**：Markdown 内联格式（**粗体**、*斜体*、`代码`、~~删除线~~、[链接](url)）完整转换为 Notion 原生格式
+- **纯页面方案**：每次创建子页面，规避 Notion 免费版 100 行数据库限制
+- **全渠道**：Web 端和飞书的核查结果统一同步
+
 ### 前端配置
 
 所有配置均可通过前端页面右上角设置按钮管理，无需重启服务：
 
 - **Prompt Configuration** — 编辑事实核查提示词模板，`{query}` 作为输入占位符
+- **Summary Prompt Configuration** — 编辑视频观点总结提示词模板
 - **Cookie Configuration** — 为各平台设置 Cookie，用于访问需要登录的内容
-- **LLM Configuration** — 配置 Google API Key、模型名称、代理地址
+- **LLM Configuration** — 配置 API Key、模型名称、代理地址、Whisper 服务地址（支持 Gemini/OpenAI）
+- **Notion Configuration** — 配置 Notion 同步（Token、Page ID、启用开关）
 
 ### 历史记录
 
-左侧边栏显示查询历史（最多 200 条），支持按类型（文本/视频）筛选、查看详情和删除。
+左侧边栏显示查询历史（最多 200 条），支持按类型（文本/视频）筛选、查看详情、删除和同步到 Notion。
 
 ## API
 
@@ -232,6 +262,9 @@ make whisper-status
 | `/api/prompt` | GET/POST | 查看/修改提示词模板 |
 | `/api/cookies` | GET/POST | 查看/修改平台 Cookie |
 | `/api/llm-config` | GET/POST | 查看/修改大模型配置 |
+| `/api/notion-config` | GET/POST | 查看/修改 Notion 配置 |
+| `/api/notion/test` | POST | 测试 Notion 连接 |
+| `/api/notion/sync/{id}` | POST | 手动同步单条记录到 Notion |
 | `/api/health` | GET | 健康检查 |
 
 ### 视频核查示例
@@ -277,10 +310,11 @@ make start-all        # 启动 Whisper + Docker
 ## 技术栈
 
 - **后端**：FastAPI, Pydantic, uvicorn
-- **大模型**：Google Gemini + Google Search Grounding
+- **大模型**：Google Gemini / OpenAI + Google Search Grounding
 - **音频转写**：mlx-whisper（Apple Silicon GPU 加速）
 - **视频下载**：yt-dlp + ffmpeg + 第三方解析 API
 - **飞书集成**：lark-oapi（WebSocket 长连接）
+- **Notion 集成**：notion-client（异步 API，Markdown → Blocks 转换）
 - **前端**：原生 HTML/CSS/JS, marked.js, DOMPurify
 - **部署**：Docker, launchd
 - **包管理**：uv

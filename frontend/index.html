@@ -1491,10 +1491,51 @@
                         <label>Base URL <span style="font-weight:400; color: var(--text-muted);">(optional, for proxy)</span></label>
                         <input type="text" id="llm-base-url" placeholder="e.g. https://generativelanguage.googleapis.com">
                     </div>
+                    <div class="config-field">
+                        <label>Whisper Service URL <span style="font-weight:400; color: var(--text-muted);">(for video transcription)</span></label>
+                        <input type="text" id="llm-whisper-url" placeholder="e.g. http://127.0.0.1:8001">
+                    </div>
                     <div style="display: flex; justify-content: flex-end;">
                         <button class="secondary" onclick="saveLLMConfig()"
                             style="font-size: 0.85rem; padding: 6px 16px;" id="saveLLMConfigBtn">Save & Apply</button>
                     </div>
+                </div>
+            </details>
+            <details>
+                <summary>Notion Configuration</summary>
+                <div class="config-editor" id="notion-config-editor">
+                    <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">
+                        将核查和总结结果自动同步到 Notion 页面。
+                    </p>
+                    <div class="config-field">
+                        <label>
+                            <input type="checkbox" id="notion-enabled" style="margin-right: 6px; vertical-align: middle;">
+                            启用 Notion 同步
+                        </label>
+                    </div>
+                    <div class="config-field">
+                        <label>Integration Token <span id="notion-token-status" class="cookie-status empty">Not set</span></label>
+                        <input type="password" id="notion-token" placeholder="ntn_xxx...">
+                    </div>
+                    <div class="config-field">
+                        <label>Parent Page ID</label>
+                        <input type="text" id="notion-page-id" placeholder="粘贴 Notion 页面 ID 或链接...">
+                    </div>
+                    <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                        <button class="secondary" onclick="testNotionConnection()" id="testNotionBtn"
+                            style="font-size: 0.85rem; padding: 6px 16px;">Test Connection</button>
+                        <button class="secondary" onclick="saveNotionConfig()" id="saveNotionBtn"
+                            style="font-size: 0.85rem; padding: 6px 16px;">Save</button>
+                    </div>
+                    <details style="margin-top: 8px;">
+                        <summary style="font-size: 0.8rem;">Setup Guide</summary>
+                        <ol style="font-size: 0.8rem; color: var(--text-muted); padding-left: 20px;">
+                            <li>访问 <a href="https://www.notion.com/my-integrations" target="_blank" style="color: var(--primary);">notion.com/my-integrations</a> 创建 Integration</li>
+                            <li>复制 Internal Integration Token</li>
+                            <li>在 Notion 中打开目标页面 → ⋯ → Add connections → 选择你的 Integration</li>
+                            <li>复制页面链接中的 Page ID（URL 中 32 位字符串）</li>
+                        </ol>
+                    </details>
                 </div>
             </details>
         </div>
@@ -1545,6 +1586,7 @@
             loadPrompt();
             loadCookies();
             loadLLMConfig();
+            loadNotionConfig();
             loadHistory();
             initImageUpload();
         });
@@ -1767,6 +1809,7 @@
                 document.getElementById('llm-model-name').value = data.model_name || '';
                 document.getElementById('llm-fallback-model').value = data.fallback_model_name || '';
                 document.getElementById('llm-base-url').value = data.base_url || '';
+                document.getElementById('llm-whisper-url').value = data.whisper_service_url || '';
                 const apiKeyInput = document.getElementById('llm-api-key');
                 apiKeyInput.value = '';
                 apiKeyInput.dataset.hasKey = data.has_api_key ? 'true' : 'false';
@@ -1784,12 +1827,13 @@
             const modelName = document.getElementById('llm-model-name').value.trim();
             const fallbackModel = document.getElementById('llm-fallback-model').value.trim();
             const baseUrl = document.getElementById('llm-base-url').value.trim();
+            const whisperUrl = document.getElementById('llm-whisper-url').value.trim();
             if (!modelName) { alert("Model name is required."); return; }
             try {
                 const resp = await fetch('/api/llm-config', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ provider, api_key: apiKey || null, model_name: modelName, base_url: baseUrl, fallback_model_name: fallbackModel })
+                    body: JSON.stringify({ provider, api_key: apiKey || null, model_name: modelName, base_url: baseUrl, fallback_model_name: fallbackModel, whisper_service_url: whisperUrl })
                 });
                 if (resp.ok) {
                     const data = await resp.json();
@@ -1804,6 +1848,108 @@
                     onProviderChange();
                 } else alert("Failed to save LLM config");
             } catch (e) { console.error(e); alert("Error saving LLM config"); }
+        }
+
+        // ===== Notion Config =====
+        async function loadNotionConfig() {
+            try {
+                const resp = await fetch('/api/notion-config');
+                const data = await resp.json();
+                document.getElementById('notion-enabled').checked = data.enabled || false;
+                document.getElementById('notion-page-id').value = data.page_id || '';
+                document.getElementById('notion-token').value = '';
+                const badge = document.getElementById('notion-token-status');
+                badge.className = `cookie-status ${data.has_token ? 'set' : 'empty'}`;
+                badge.textContent = data.has_token ? 'Set' : 'Not set';
+            } catch (e) { console.error("Failed to load Notion config:", e); }
+        }
+
+        async function saveNotionConfig() {
+            const token = document.getElementById('notion-token').value;
+            const pageId = document.getElementById('notion-page-id').value.trim();
+            const enabled = document.getElementById('notion-enabled').checked;
+            try {
+                const resp = await fetch('/api/notion-config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: token || null, page_id: pageId, enabled })
+                });
+                if (resp.ok) {
+                    const data = await resp.json();
+                    flashSaveBtn(document.getElementById('saveNotionBtn'));
+                    document.getElementById('notion-token').value = '';
+                    const badge = document.getElementById('notion-token-status');
+                    badge.className = `cookie-status ${data.has_token ? 'set' : 'empty'}`;
+                    badge.textContent = data.has_token ? 'Set' : 'Not set';
+                } else alert("Failed to save Notion config");
+            } catch (e) { console.error(e); alert("Error saving Notion config"); }
+        }
+
+        async function testNotionConnection() {
+            const btn = document.getElementById('testNotionBtn');
+            const original = btn.textContent;
+            btn.textContent = 'Testing...';
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/notion/test', { method: 'POST' });
+                const data = await resp.json();
+                if (data.ok) {
+                    btn.textContent = '✓ ' + (data.page_title || 'Connected');
+                    btn.style.background = 'rgba(16, 185, 129, 0.2)';
+                    btn.style.color = '#10b981';
+                } else {
+                    btn.textContent = '✗ Failed';
+                    btn.style.background = 'rgba(239, 68, 68, 0.2)';
+                    btn.style.color = '#ef4444';
+                    alert('Connection failed: ' + (data.error || 'Unknown error'));
+                }
+            } catch (e) {
+                btn.textContent = '✗ Error';
+                btn.style.background = 'rgba(239, 68, 68, 0.2)';
+                btn.style.color = '#ef4444';
+            } finally {
+                setTimeout(() => {
+                    btn.textContent = original;
+                    btn.style.background = '';
+                    btn.style.color = '';
+                    btn.disabled = false;
+                }, 2500);
+            }
+        }
+
+        async function syncToNotion(id, btn) {
+            const original = btn.innerHTML;
+            btn.innerHTML = '⏳';
+            btn.disabled = true;
+            try {
+                const resp = await fetch(`/api/notion/sync/${id}`, { method: 'POST' });
+                const data = await resp.json();
+                if (data.ok) {
+                    if (data.already_synced) {
+                        btn.innerHTML = '✓';
+                        btn.style.color = '#f59e0b';
+                        btn.title = 'Already synced';
+                    } else {
+                        btn.innerHTML = '✓';
+                        btn.style.color = '#10b981';
+                    }
+                    if (data.url) window.open(data.url, '_blank');
+                } else {
+                    btn.innerHTML = '✗';
+                    btn.style.color = '#ef4444';
+                    alert('Sync failed: ' + (data.error || 'Unknown error'));
+                }
+            } catch (e) {
+                btn.innerHTML = '✗';
+                btn.style.color = '#ef4444';
+            } finally {
+                setTimeout(() => {
+                    btn.innerHTML = original;
+                    btn.style.color = '';
+                    btn.title = 'Sync to Notion';
+                    btn.disabled = false;
+                }, 2000);
+            }
         }
 
         // ---- Input ----
@@ -2245,6 +2391,7 @@
                                 <span>${formatTime(r.timestamp)}</span>
                             </div>
                         </div>
+                        <button class="history-delete-btn" onclick="event.stopPropagation(); syncToNotion('${r.id}', this)" title="Sync to Notion">&#x1F4E4;</button>
                         <button class="history-delete-btn" onclick="event.stopPropagation(); deleteHistory('${r.id}')" title="Delete">&#x2715;</button>
                     </div>
                 `).join('');
@@ -2311,6 +2458,7 @@
                         <div class="history-meta" style="margin-bottom: 16px;">
                             <span class="history-status ${r.status}">${r.status}</span>
                             <span>${formatTime(r.timestamp)}</span>
+                            <button class="secondary" onclick="syncToNotion('${r.id}', this)" style="font-size: 0.75rem; padding: 3px 10px; margin-left: auto;">Sync to Notion</button>
                         </div>
                         ${body}
                     </div>
